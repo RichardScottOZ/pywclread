@@ -342,6 +342,21 @@ def export_xarray(doc: WclDocument, *, depth_unit: str | None = None, step: floa
             {"units": fws.unit, "time_unit": fws.time_unit, "kind": "fws"},
         )
 
+    for idx, rgb in enumerate(doc.rgb_logs):
+        d_m, img = rgb.to_numpy()
+        d_dim = f"rgb_depth_{idx}"
+        w_dim = f"rgb_col_{idx}"
+        c_dim = "rgb_channel"
+        coords[d_dim] = (d_dim, d_m * factor, {"units": unit_lbl})
+        coords[w_dim] = (w_dim, np.arange(rgb.width, dtype=np.int32))
+        coords[c_dim] = (c_dim, np.asarray(["R", "G", "B"]))
+        var_name = f"RGB_{rgb.name}" if rgb.name in data_vars else rgb.name
+        data_vars[var_name] = (
+            (d_dim, w_dim, c_dim),
+            img,
+            {"kind": "rgb"},
+        )
+
     return xr.Dataset(
         data_vars=data_vars,
         coords=coords,

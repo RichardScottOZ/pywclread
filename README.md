@@ -26,10 +26,11 @@
 
 | WellCAD Class / Structure | Data Type | Schemas | Status | Verified Public Corpus |
 | :--- | :--- | :--- | :--- | :--- |
-| **OLE2 `Contents` + MFC `CArchive`** | Binary container & object graph | `CBoreholeWnd` s5–s7 | **Confirmed** | **13 / 13** files (WellCAD v4.0–v4.4) |
-| **`CWellLog`** | 1D continuous wireline curves | s7, s8, s9 | **Confirmed (Bit-Exact)** | **26 / 26** paired CSV curves (`0.000000` err) + paired LAS (`r = 1.00000000`); `100` curves total |
+| **OLE2 `Contents` + MFC `CArchive`** | Binary container & object graph | `CBoreholeWnd` s5–s7 | **Confirmed** | **16 / 16** files (WellCAD v4.0–v4.4, incl. all 6 Fallon FORGE files) |
+| **`CWellLog`** | 1D continuous wireline curves | s7, s8, s9 | **Confirmed (Bit-Exact)** | **29 / 29** paired LAS/CSV curves (`0.000000` err across 58,319 samples) + `103` curves total |
 | **`CFormula`** | 1D formula-derived curves + expression | s8 | **Confirmed** | `5` formula curves (NT uranium dead-time & eU3O8) |
 | **`CFwsLog`** | 2D Full-Waveform Sonic / CBL / VDL / image | s6 | **Confirmed** | `3` 2D waveform matrices (`1522×256`, `6254×256`, `2020×256`) |
+| **`CRGBLog`** | 2D true-color RGB borehole / core / mudlog image | s5+ | **Confirmed** | `3` RGB image strips (`8022×249×3`, `3380×247×3`, `2040×247×3`, exact 0 B tail) |
 | **`CLithoLog` / `CLithoBed`** | Lithology intervals + WMF pattern dictionary | s8 / s2 | **Confirmed** | `55` beds + `20` pattern codes (`LINC ENERGY ARKARINGA`) |
 | **`CFracLog` / `CFracture`** | Structural dip/azimuth & deviation picks | s9 / s2 | **Confirmed** | `40` tadpole picks + attribute map |
 | **`CEnginLog` / `CDrilling`** | Engineering / drilling records | s5 / s0 | **Confirmed** | `1` engineering track |

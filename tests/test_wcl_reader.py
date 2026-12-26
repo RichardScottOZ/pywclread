@@ -225,7 +225,7 @@ def _write_synthetic_wcl(
     w.cstring("SYNTH_WELL_1")
     w.u32(2000)
 
-    n_tracks = 6 if include_all_track_types else 1
+    n_tracks = 7 if include_all_track_types else 1
     w.obj("CObArray", 0)
     w.count(n_tracks)
 
@@ -372,6 +372,14 @@ def _write_synthetic_wcl(
         w.count(0)
         w.write(b"\x00" * 12)
 
+        # Track 6: CRGBLog (s5, 3 rows x 2 cols RGB stored bottom-to-top)
+        w.obj("CRGBLog", 5)
+        _write_title_box(w, tb_schema, "MUDIMG", alias="Mudlog Image")
+        # Row 0 (bottom = 12.0m): red + green; Row 1 (11.0m): blue + white; Row 2 (top = 10.0m): black + magenta
+        rgb_b2t = bytes([255, 0, 0, 0, 255, 0, 0, 0, 255, 255, 255, 255, 0, 0, 0, 255, 0, 255])
+        w.write(struct.pack("<2f7I", 12.0, 1.0, 3, 2, 1, 4, 0, 0, len(rgb_b2t)))
+        w.write(rgb_b2t)
+
     # Empty group CObArray before CDepth
     w.obj("CObArray", 0)
     w.count(0)
@@ -493,6 +501,20 @@ def test_read_all_track_types_and_schemas() -> None:
     assert len(doc.engin_logs) == 1
     assert doc.engin_logs[0].drill_items == ((1.0, 0.5),)
 
+    # CRGBLog (reversed top-to-bottom RGB uint8 image)
+    assert len(doc.rgb_logs) == 1
+    rgb = doc.rgb_logs[0]
+    assert rgb.name == "MUDIMG"
+    assert rgb.alias == "Mudlog Image"
+    assert rgb.shape == (3, 2, 3)
+    assert rgb.depths_m == pytest.approx((10.0, 11.0, 12.0))
+    d_rgb, arr_rgb = rgb.to_numpy()
+    assert d_rgb.tolist() == pytest.approx([10.0, 11.0, 12.0])
+    assert arr_rgb[0, 0].tolist() == [0, 0, 0]
+    assert arr_rgb[0, 1].tolist() == [255, 0, 255]
+    assert arr_rgb[2, 0].tolist() == [255, 0, 0]
+    assert arr_rgb[2, 1].tolist() == [0, 255, 0]
+
 
 @pytest.mark.parametrize(
     ("wnd_s", "well_s", "tb_s", "hdr_s", "du_m", "expected_unit"),
@@ -556,6 +578,8 @@ def test_exports_and_cli(tmp_path: Path) -> None:
     assert "GR" in ds.data_vars
     assert "SONIC" in ds.data_vars
     assert ds["SONIC"].shape == (3, 4)
+    assert "MUDIMG" in ds.data_vars
+    assert ds["MUDIMG"].shape == (3, 2, 3)
     assert math.isnan(float(ds["GR"].values[2]))
 
     # CLI info & convert
@@ -567,3 +591,40 @@ def test_exports_and_cli(tmp_path: Path) -> None:
 def test_malformed_input_rejected() -> None:
     with pytest.raises(WclFormatError):
         read_wcl(b"not a wcl file")
+
+
+def test_unknown_track_class_strict_vs_non_strict() -> None:
+    w = _MfcWriter()
+    w.obj("CBoreholeWnd", 5)
+    _write_app_tag(w, 1, (4, 0, 1008), 1_300_000_000, "Open Geo")
+    _write_app_tag(w, 1, (4, 0, 1008), 1_300_000_000, "Open Geo")
+    w.f32(0.0)
+    w.obj("CBHole", 4)
+    w.cstring("PARTIAL_WELL")
+    w.u32(1000)
+    w.obj("CObArray", 0)
+    w.count(2)
+    # Track 0: valid CWellLog
+    w.obj("CWellLog", 7)
+    _write_title_box(w, 1, "ROP")
+    w.cstring("ft/hr")
+    w.write(struct.pack("<fI5f", 12.0, 2, 1.0, 5.0, 10.0, 7.5, 2.5))
+    b64 = bytearray(64)
+    struct.pack_into("<f", b64, 52, -999.25)
+    w.write(bytes(b64))
+    w.write(b"\x00" * 58)
+    raw_c = struct.pack("<2f", 10.0, 5.0)
+    w.u32(len(raw_c))
+    w.write(raw_c)
+    # Track 1: hypothetical future track class
+    w.obj("CFutureCustomLog", 3)
+    w.write(b"\x00" * 32)
+    raw = _build_ole2_single_stream("Contents", bytes(w.buf))
+
+    with pytest.raises(WclFormatError, match="CFutureCustomLog"):
+        read_wcl(raw, strict=True)
+
+    doc = read_wcl(raw, strict=False)
+    assert doc.curve_names == ["ROP"]
+    assert doc.curves[0].values == pytest.approx((5.0, 10.0))
+    assert doc.skipped_tracks == ("CFutureCustomLog(schema=3)",)

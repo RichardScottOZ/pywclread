@@ -4,6 +4,7 @@ Supports WellCAD ``CBoreholeWnd`` schemas 5-7 (WellCAD v4.0-v4.4+) including:
 - ``CWellLog`` (schemas 7, 8, 9) — 1D continuous wireline curves
 - ``CFormula`` (schema 8) — 1D formula-derived wireline curves + expression string
 - ``CFwsLog`` (schema 6) — 2D full-waveform sonic / CBL / VDL / image matrices
+- ``CRGBLog`` (schema 5+) — 2D true-color RGB borehole / core / mudlog image strips
 - ``CFracLog`` (schema 9) / ``CFracture`` (schema 2) — structural dip/azimuth & deviation picks
 - ``CLithoLog`` (schema 8) / ``CLithoBed`` (schema 2) — lithology intervals + pattern dictionary
 - ``CEnginLog`` (schema 5) — engineering / drilling-diameter records
@@ -156,6 +157,43 @@ class WclFwsTrack:
 
 
 @dataclass(frozen=True)
+class WclRgbTrack:
+    """2D true-color RGB image log track (``CRGBLog``, schema 5+).
+
+    Pixel rows are returned in **top-to-bottom** (increasing depth) order as
+    ``height`` rows of ``width`` RGB ``uint8`` triples (stored in ``raw_rgb_t2b``
+    for zero-copy NumPy access via ``to_numpy()``).
+    """
+
+    name: str
+    alias: str
+    schema: int
+    depths_m: tuple[float, ...]
+    height: int
+    width: int
+    bottom_depth_m: float
+    depth_step_m: float
+    raw_rgb_t2b: bytes = field(repr=False)
+    history: tuple[WclHistoryEntry, ...] = ()
+
+    @property
+    def shape(self) -> tuple[int, int, int]:
+        return (self.height, self.width, 3)
+
+    @property
+    def top_depth_m(self) -> float:
+        return self.depths_m[0] if self.depths_m else 0.0
+
+    def to_numpy(self):
+        """Return ``(depths_m, rgb_3d)`` as ``(float64[H], uint8[H, W, 3])`` NumPy arrays."""
+        import numpy as np
+
+        d = np.asarray(self.depths_m, dtype=np.float64)
+        arr = np.frombuffer(self.raw_rgb_t2b, dtype=np.uint8).reshape(self.height, self.width, 3).copy()
+        return d, arr
+
+
+@dataclass(frozen=True)
 class WclFracture:
     """Single planar structure / borehole-deviation pick (``CFracture``, schema 2)."""
 
@@ -261,6 +299,8 @@ class WclDocument:
     fracture_logs: tuple[WclFractureTrack, ...]
     litho_logs: tuple[WclLithoTrack, ...]
     engin_logs: tuple[WclEnginTrack, ...]
+    rgb_logs: tuple[WclRgbTrack, ...] = ()
+    skipped_tracks: tuple[str, ...] = ()
 
     @property
     def wellcad_version(self) -> str:
@@ -289,8 +329,18 @@ class WclDocument:
         return [d * factor for d in depths_m]
 
 
-def read_wcl(source: str | Path | bytes, *, source_name: str | None = None) -> WclDocument:
-    """Read and parse a binary WellCAD ``.wcl`` file from a path or raw bytes."""
+def read_wcl(
+    source: str | Path | bytes,
+    *,
+    source_name: str | None = None,
+    strict: bool = True,
+) -> WclDocument:
+    """Read and parse a binary WellCAD ``.wcl`` file from a path or raw bytes.
+
+    When ``strict=False``, encountering an unsupported track class stops track decoding
+    gracefully instead of raising ``WclFormatError``, recording the class in
+    ``doc.skipped_tracks`` and returning all tracks decoded up to that point.
+    """
     if isinstance(source, (bytes, bytearray, memoryview)):
         raw_ole2 = bytes(source)
         name = source_name or "<bytes>"
@@ -305,7 +355,7 @@ def read_wcl(source: str | Path | bytes, *, source_name: str | None = None) -> W
         raise WclFormatError(f"Failed to extract OLE2 'Contents' stream from {name}: {exc}") from exc
 
     try:
-        return _parse_contents_stream(contents, name)
+        return _parse_contents_stream(contents, name, strict=strict)
     except MfcArchiveError as exc:
         raise WclFormatError(f"MFC CArchive parse error in {name}: {exc}") from exc
 
@@ -504,6 +554,41 @@ def _read_fws_log(r: MfcReader, schema: int) -> WclFwsTrack:
         depth_step_m=step_m,
         null_value=null_value,
         raw_bytes_t2b=raw_t2b,
+        history=history,
+    )
+
+
+def _read_rgb_log(r: MfcReader, schema: int) -> WclRgbTrack:
+    name, alias = _read_title_box(r)
+    history = _read_history(r) if schema >= 6 else ()
+    bottom_m, step_m, height, width, _u1, _u2, _u3, _u4, n_bytes = struct.unpack("<2f7I", r.read(36))
+    expected = height * width * 3
+    if n_bytes < expected:
+        raise WclFormatError(f"CRGBLog {name!r}: n_bytes={n_bytes} < expected {expected} ({height}x{width}x3)")
+    raw_buf = r.read(n_bytes)
+
+    row_bytes = width * 3
+    if height > 0 and row_bytes > 0:
+        # Reverse RGB scanlines from bottom-to-top into top-to-bottom order
+        mv = memoryview(raw_buf)
+        t2b_chunks = [mv[(height - 1 - i) * row_bytes : (height - i) * row_bytes] for i in range(height)]
+        raw_t2b = b"".join(t2b_chunks)
+        top_m = bottom_m - (height - 1) * step_m
+        depths_m = tuple(top_m + i * step_m for i in range(height))
+    else:
+        raw_t2b = b""
+        depths_m = ()
+
+    return WclRgbTrack(
+        name=name,
+        alias=alias,
+        schema=schema,
+        depths_m=depths_m,
+        height=height,
+        width=width,
+        bottom_depth_m=bottom_m,
+        depth_step_m=step_m,
+        raw_rgb_t2b=raw_t2b,
         history=history,
     )
 
@@ -739,7 +824,7 @@ def _read_depth_and_header(r: MfcReader) -> tuple[WclDepthInfo, dict[str, str], 
     return depth_info, header_dict, tuple(header_items)
 
 
-def _parse_contents_stream(contents: bytes, source_name: str) -> WclDocument:
+def _parse_contents_stream(contents: bytes, source_name: str, *, strict: bool = True) -> WclDocument:
     r = MfcReader(contents)
     c0, wnd_schema, _ = r.read_object_header()
     if c0 != "CBoreholeWnd":
@@ -769,10 +854,13 @@ def _parse_contents_stream(contents: bytes, source_name: str) -> WclDocument:
 
     curves: list[WclCurveTrack] = []
     fws_logs: list[WclFwsTrack] = []
+    rgb_logs: list[WclRgbTrack] = []
     fracture_logs: list[WclFractureTrack] = []
     litho_logs: list[WclLithoTrack] = []
     engin_logs: list[WclEnginTrack] = []
+    skipped_tracks: list[str] = []
 
+    aborted = False
     for _ in range(n_tracks):
         tc, ts, _ = r.read_object_header()
         if tc == "CWellLog":
@@ -781,6 +869,8 @@ def _parse_contents_stream(contents: bytes, source_name: str) -> WclDocument:
             curves.append(_read_well_log(r, ts, is_formula=True))
         elif tc == "CFwsLog":
             fws_logs.append(_read_fws_log(r, ts))
+        elif tc == "CRGBLog":
+            rgb_logs.append(_read_rgb_log(r, ts))
         elif tc == "CEnginLog":
             engin_logs.append(_read_engin_log(r, ts))
         elif tc == "CFracLog":
@@ -788,9 +878,25 @@ def _parse_contents_stream(contents: bytes, source_name: str) -> WclDocument:
         elif tc == "CLithoLog":
             litho_logs.append(_read_litho_log(r, ts))
         else:
-            raise WclFormatError(f"Unsupported WellCAD track class {tc!r} (schema={ts}) at {r.pos:#x}")
+            if strict:
+                raise WclFormatError(f"Unsupported WellCAD track class {tc!r} (schema={ts}) at {r.pos:#x}")
+            skipped_tracks.append(f"{tc}(schema={ts})")
+            aborted = True
+            break
 
-    depth_info, header_dict, header_items = _read_depth_and_header(r)
+    if aborted:
+        depth_info = WclDepthInfo(
+            scale_ratio=0.0,
+            depth_unit_meters=1.0,
+            tick_spacing_m=0.0,
+            time_format="",
+            date_format="",
+        )
+        header_dict: dict[str, str] = {}
+        header_items: tuple[WclHeaderItem, ...] = ()
+    else:
+        depth_info, header_dict, header_items = _read_depth_and_header(r)
+
     return WclDocument(
         source_name=source_name,
         borehole_name=borehole_name,
@@ -805,4 +911,6 @@ def _parse_contents_stream(contents: bytes, source_name: str) -> WclDocument:
         fracture_logs=tuple(fracture_logs),
         litho_logs=tuple(litho_logs),
         engin_logs=tuple(engin_logs),
+        rgb_logs=tuple(rgb_logs),
+        skipped_tracks=tuple(skipped_tracks),
     )

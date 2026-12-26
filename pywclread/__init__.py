@@ -24,6 +24,7 @@ from .wcl_reader import (
     WclHistoryEntry,
     WclLithoBed,
     WclLithoTrack,
+    WclRgbTrack,
     read_wcl,
 )
 
@@ -44,6 +45,7 @@ __all__ = [
     "WclHistoryEntry",
     "WclLithoBed",
     "WclLithoTrack",
+    "WclRgbTrack",
     "export_csv",
     "export_fractures_csv",
     "export_las",
@@ -54,4 +56,4 @@ __all__ = [
     "list_ole2_streams",
     "read_wcl",
 ]
-__version__ = "0.1.0"
+__version__ = "0.2.0"

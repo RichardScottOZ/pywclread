@@ -46,7 +46,7 @@ def _cmd_info(args: argparse.Namespace) -> int:
         ok += 1
         well = doc.header.get("WELL") or doc.header.get("WELL ID") or doc.header.get("BOREHOLE") or doc.borehole_name
         summary = (
-            f"curves={len(doc.curves)} fws={len(doc.fws_logs)} "
+            f"curves={len(doc.curves)} fws={len(doc.fws_logs)} rgb={len(doc.rgb_logs)} "
             f"litho_beds={sum(len(lt.beds) for lt in doc.litho_logs)} "
             f"fractures={sum(len(ft.fractures) for ft in doc.fracture_logs)} "
             f"hdr={len(doc.header)}"
@@ -63,6 +63,11 @@ def _cmd_info(args: argparse.Namespace) -> int:
                 print(
                     f"     - fws     {fws.name:<22s} shape={fws.shape} "
                     f"depth={fws.depths_m[0] if fws.depths_m else 0:.2f}..{fws.bottom_depth_m:.2f}m time_u={fws.time_unit!r}"
+                )
+            for rgb in doc.rgb_logs:
+                print(
+                    f"     - rgb     {rgb.name:<22s} shape={rgb.shape} "
+                    f"depth={rgb.top_depth_m:.2f}..{rgb.bottom_depth_m:.2f}m step={rgb.depth_step_m:.4f}m"
                 )
             for lt in doc.litho_logs:
                 print(f"     - litho   {lt.name:<22s} db={lt.database_name!r} beds={len(lt.beds)} patterns={len(lt.patterns)}")

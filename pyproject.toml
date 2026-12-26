@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "pywclread"
-version = "0.1.0"
+version = "0.2.0"
 description = "Clean-room, read-only pure-Python reader for ALT WellCAD binary borehole log (.wcl) files"
 readme = "README.md"
 license = "MIT"

@@ -52,6 +52,7 @@ CBoreholeWnd (s5 | s6 | s7)
     │   ├── CWellLog     (s7 | s8 | s9)   — 1D wireline curve
     │   ├── CFormula     (s8)             — 1D formula curve + expression
     │   ├── CFwsLog      (s6)             — 2D full-waveform sonic / VDL / image
+    │   ├── CRGBLog      (s5+)            — 2D true-color RGB borehole / core / mudlog image
     │   ├── CFracLog     (s9)             — structural dip/azimuth & deviation picks
     │   ├── CLithoLog    (s8)             — lithology intervals + pattern library
     │   └── CEnginLog    (s5)             — engineering / drilling items
@@ -144,7 +145,20 @@ Serialized inside a `CObArray` on tracks with schema >= 8 (`CWellLog`, `CFormula
 | `n_bytes` | `u32` | `>= n_traces * samples_per_trace * 4` `[CONFIRMED]` |
 | `traces` | `bytes[n_bytes]` | Row-major `<f4[n_traces, samples_per_trace]` stored **bottom-to-top** `[CONFIRMED]` |
 
-### 4.6 `CFracLog` (schema 9) / `CFracture` (schema 2) `[CONFIRMED]`
+### 4.6 `CRGBLog` (schema 5+) — 2D True-Color RGB Image Strip `[CONFIRMED]`
+
+| Field | Type | Notes |
+| :--- | :--- | :--- |
+| `title_box` | `CLogTitleBox` | Track name & layout `[CONFIRMED]` |
+| `history` *(s >= 6)* | `CObArray[CLogHistoryItem]` | Audit log `[LIKELY]` |
+| `bottom_depth_m` | `f32` | Bottom-most pixel row depth in **meters** `[CONFIRMED]` |
+| `depth_step_m` | `f32` | Vertical pixel spacing in **meters** `[CONFIRMED]` |
+| `height`, `width` | `2 × u32` | Image height (depth rows) and width (columns) in pixels `[CONFIRMED]` |
+| `display_flags` | `4 × u32` | Observed `(1, 4, 0, 0)` `[UNKNOWN]` |
+| `n_bytes` | `u32` | Tightly packed byte count (`height × width × 3`, no row stride padding) `[CONFIRMED]` |
+| `pixels` | `bytes[n_bytes]` | `uint8[height, width, 3]` RGB triples stored **bottom-to-top** (row `0` = `bottom_depth_m`; reversed to top-to-bottom by `pywclread`) `[CONFIRMED]` |
+
+### 4.7 `CFracLog` (schema 9) / `CFracture` (schema 2) `[CONFIRMED]`
 
 - `title_box` (`CLogTitleBox`), `history` (`CObArray[CLogHistoryItem]`)
 - `fractures`: `CObArray` of `CFracture(s2)`:
